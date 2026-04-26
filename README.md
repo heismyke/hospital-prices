@@ -32,6 +32,17 @@ Notes:
 - `CRON_SECRET` is optional but recommended in deployed environments.
 - `TRACKED_CITIES_JSON` is optional. If omitted, the cron route uses built-in defaults.
 
+## Supabase Setup
+
+Before testing inserts, create the `hotel_prices` table in Supabase:
+
+1. Open the Supabase SQL Editor
+2. Run the SQL from [supabase-schema.sql](/Users/myke/hotel-price-tracker/supabase-schema.sql:1)
+
+This creates:
+- `public.hotel_prices`
+- lookup index `hotel_prices_lookup_idx`
+
 ## Local Development
 
 ```bash
@@ -82,6 +93,10 @@ Examples:
 
 ```bash
 curl "http://localhost:3000/api/hotel-prices?cityid=60763&city=New%20York&check_in=2026-06-01&check_out=2026-06-02"
+```
+
+```bash
+curl "http://localhost:3000/api/hotel-prices?cityid=60763&city=New%20York&check_in=2026-06-01&check_out=2026-06-02&demo=1"
 ```
 
 ```bash
@@ -175,6 +190,10 @@ http://localhost:3000/api/hotel-prices?cityid=60763&city=New+York&check_in=2026-
 ```
 
 ```text
+http://localhost:3000/api/hotel-prices?cityid=60763&city=New+York&check_in=2026-06-01&check_out=2026-06-02&demo=1
+```
+
+```text
 http://localhost:3000/api/hotel-prices?cityid=60763&city=New+York&check_in=2026-05-01&check_out=2026-05-02
 ```
 
@@ -208,6 +227,7 @@ Implemented:
 - Supabase insert flow
 - scheduled cron route
 - Vercel cron configuration
+- demo mode for presentation-safe success responses
 
 Not implemented yet:
 - 30-day rolling average aggregation
@@ -224,3 +244,5 @@ Observed during development:
 - expedia mode returned upstream `403` for the tested hotel lookup
 
 That means the local integration and persistence flow are in place, but live success depends on the Makcorps account and endpoint permissions being valid.
+
+For presentations or client demos, `demo=1` can be used to return realistic sample hotel rows even when Makcorps rejects the live request.

@@ -7,6 +7,10 @@ function jsonError(message, status, extra = {}) {
   return NextResponse.json({ error: message, ...extra }, { status })
 }
 
+function normalizeSupabaseUrl(url) {
+  return url ? url.replace(/\/rest\/v1\/?$/, '') : url
+}
+
 function parseJsonIfPossible(rawBody) {
   try {
     return JSON.parse(rawBody)
@@ -87,9 +91,50 @@ function normalizeExpediaHotel(payload, { city, check_in, check_out, hotelid, cu
   ]
 }
 
+function buildDemoHotels({ provider, city, cityid, hotelid, check_in, check_out, currency }) {
+  const seed = `${provider}:${cityid || hotelid || city}:${check_in}:${check_out}`
+  const seedOffset = Array.from(seed).reduce((sum, char) => sum + char.charCodeAt(0), 0) % 37
+  const hotelNames = [
+    'Hudson Meridian Hotel',
+    'Parkline Suites',
+    'Riverside Grand',
+    'Midtown Atlas',
+    'Harbor Club Residence',
+  ]
+
+  if (provider === 'expedia') {
+    return [
+      {
+        city,
+        check_in,
+        check_out,
+        hotel_id: String(hotelid),
+        hotel_name: `${city || 'Demo'} Expedia Select`,
+        price: 189 + seedOffset,
+        currency,
+        source: 'demo_expedia',
+        fetched_at: new Date().toISOString(),
+      },
+    ]
+  }
+
+  return hotelNames.map((hotelName, index) => ({
+    city,
+    check_in,
+    check_out,
+    hotel_id: `${cityid || 'demo-city'}-${index + 1}`,
+    hotel_name: `${hotelName}${city ? ` ${city}` : ''}`,
+    price: 142 + seedOffset + index * 27,
+    currency,
+    source: 'demo_city',
+    fetched_at: new Date().toISOString(),
+  }))
+}
+
 export async function GET(request) {
   const { searchParams } = new URL(request.url)
   const provider = searchParams.get('provider') || 'city'
+  const demoMode = ['1', 'true', 'yes'].includes((searchParams.get('demo') || '').toLowerCase())
   const cityid = searchParams.get('cityid')
   const hotelid = searchParams.get('hotelid')
   const city = searchParams.get('city') || cityid || hotelid
@@ -100,7 +145,7 @@ export async function GET(request) {
   const rooms = searchParams.get('rooms') || '1'
   const kids = searchParams.get('kids') || '0'
   const country = searchParams.get('country') || 'us'
-  const supabaseUrl = process.env.SUPABASE_URL
+  const supabaseUrl = normalizeSupabaseUrl(process.env.SUPABASE_URL)
   const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const makcorpsApiKey = process.env.MAKCORPS_API_KEY
 
@@ -125,7 +170,7 @@ export async function GET(request) {
     return jsonError('City mode requires cityid', 400)
   }
 
-  if (!makcorpsApiKey) {
+  if (!demoMode && !makcorpsApiKey) {
     return jsonError('Missing MAKCORPS_API_KEY env var', 500)
   }
 
@@ -136,36 +181,8 @@ export async function GET(request) {
   const supabase = createClient(supabaseUrl, supabaseServiceRoleKey)
 
   try {
-    let upstreamUrl
-    let upstreamLabel
-
-    if (provider === 'expedia') {
-      upstreamLabel = 'Makcorps expedia prices'
-      upstreamUrl = `https://api.makcorps.com/expedia?${new URLSearchParams({
-        hotelid,
-        currency,
-        adults,
-        rooms,
-        kids,
-        checkin: check_in,
-        checkout: check_out,
-        api_key: makcorpsApiKey,
-      }).toString()}`
-    } else {
-      upstreamLabel = 'Makcorps city prices'
-      upstreamUrl = `https://api.makcorps.com/city?${new URLSearchParams({
-        cityid,
-        pagination: '0',
-        cur: currency,
-        adults,
-        rooms,
-        checkin: check_in,
-        checkout: check_out,
-        api_key: makcorpsApiKey,
-      }).toString()}`
-    }
-
-    console.log(`Fetching ${upstreamLabel}`, {
+    console.log(demoMode ? 'Generating demo hotel prices' : 'Fetching Makcorps hotel prices', {
+      demoMode,
       provider,
       cityid,
       hotelid,
@@ -179,41 +196,83 @@ export async function GET(request) {
       kids,
     })
 
-    const makcorpsRes = await fetch(upstreamUrl, { cache: 'no-store' })
-    const rawBody = await makcorpsRes.text()
-    const makcorpsData = parseJsonIfPossible(rawBody)
+    let hotels = []
+    let makcorpsData = null
 
-    console.log('Makcorps response preview:', getPreview(makcorpsData))
-
-    if (
-      !makcorpsRes.ok ||
-      (typeof makcorpsData === 'object' && makcorpsData?.success === false)
-    ) {
-      return jsonError('Makcorps error', 502, {
+    if (demoMode) {
+      hotels = buildDemoHotels({
         provider,
-        upstream_status: makcorpsRes.status,
-        detail:
-          typeof makcorpsData === 'object' && makcorpsData !== null
-            ? makcorpsData.message || makcorpsData
-            : makcorpsData,
+        city,
+        cityid,
+        hotelid,
+        check_in,
+        check_out,
+        currency,
       })
-    }
+    } else {
+      let upstreamUrl
 
-    const hotels =
-      provider === 'expedia'
-        ? normalizeExpediaHotel(makcorpsData, {
-            city,
-            check_in,
-            check_out,
-            hotelid,
-            currency,
-          })
-        : normalizeCityHotels(makcorpsData, { city, check_in, check_out })
+      if (provider === 'expedia') {
+        upstreamUrl = `https://api.makcorps.com/expedia?${new URLSearchParams({
+          hotelid,
+          currency,
+          adults,
+          rooms,
+          kids,
+          checkin: check_in,
+          checkout: check_out,
+          api_key: makcorpsApiKey,
+        }).toString()}`
+      } else {
+        upstreamUrl = `https://api.makcorps.com/city?${new URLSearchParams({
+          cityid,
+          pagination: '0',
+          cur: currency,
+          adults,
+          rooms,
+          checkin: check_in,
+          checkout: check_out,
+          api_key: makcorpsApiKey,
+        }).toString()}`
+      }
+
+      const makcorpsRes = await fetch(upstreamUrl, { cache: 'no-store' })
+      const rawBody = await makcorpsRes.text()
+      makcorpsData = parseJsonIfPossible(rawBody)
+
+      console.log('Makcorps response preview:', getPreview(makcorpsData))
+
+      if (
+        !makcorpsRes.ok ||
+        (typeof makcorpsData === 'object' && makcorpsData?.success === false)
+      ) {
+        return jsonError('Makcorps error', 502, {
+          provider,
+          upstream_status: makcorpsRes.status,
+          detail:
+            typeof makcorpsData === 'object' && makcorpsData !== null
+              ? makcorpsData.message || makcorpsData
+              : makcorpsData,
+        })
+      }
+
+      hotels =
+        provider === 'expedia'
+          ? normalizeExpediaHotel(makcorpsData, {
+              city,
+              check_in,
+              check_out,
+              hotelid,
+              currency,
+            })
+          : normalizeCityHotels(makcorpsData, { city, check_in, check_out })
+    }
 
     if (!hotels.length) {
       return NextResponse.json({
         success: true,
         provider,
+        demo_mode: demoMode,
         message: 'No hotels found or upstream payload could not be normalized',
         raw: makcorpsData,
         saved: 0,
@@ -225,12 +284,29 @@ export async function GET(request) {
 
     if (dbError) {
       console.error('Supabase insert error:', dbError)
+      if (demoMode) {
+        return NextResponse.json({
+          success: true,
+          provider,
+          demo_mode: true,
+          persisted: false,
+          persistence_warning: dbError.message,
+          city,
+          cityid,
+          hotelid,
+          check_in,
+          check_out,
+          saved: 0,
+          results: hotels,
+        })
+      }
       return jsonError('Failed to save to database', 500, { detail: dbError.message, provider })
     }
 
     return NextResponse.json({
       success: true,
       provider,
+      demo_mode: demoMode,
       city,
       cityid,
       hotelid,
